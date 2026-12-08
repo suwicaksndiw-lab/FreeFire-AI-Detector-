@@ -1,6 +1,7 @@
 package com.freefire.aidetector;
 
 import android.app.*;
+import android.content.pm.ServiceInfo;
 import android.content.*;
 import android.graphics.*;
 import android.hardware.display.*;
@@ -37,7 +38,11 @@ public class CaptureService extends Service {
         if (intent == null) { stopSelf(); return START_NOT_STICKY; }
         apiKey = intent.getStringExtra("apiKey");
         Notification n = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("กำลังตรวจจับ Enemy").setSmallIcon(android.R.drawable.ic_menu_view).build();
-        startForeground(7, n);
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } else {
+            startForeground(7, n);
+        }
         int resultCode = intent.getIntExtra("resultCode", 0);
         Intent data = intent.getParcelableExtra("data");
         MediaProjectionManager m = (MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -98,6 +103,7 @@ public class CaptureService extends Service {
             JSONArray predictions = json.optJSONArray("predictions");
             int count = predictions == null ? 0 : predictions.length();
             String targetText = "ยังไม่พบศัตรู";
+            String confidenceText = "";
             if (predictions != null && count > 0) {
                 // เลือกกรอบศัตรูที่มี confidence สูงสุด แล้วประมาณจุดหัวจากขอบบนของกรอบ
                 JSONObject best = null;
@@ -118,11 +124,12 @@ public class CaptureService extends Service {
                     // Roboflow ส่งพิกัดเป็นจุดกึ่งกลางกรอบ; จุดนี้เป็นเพียงค่าประมาณ ไม่ใช่การตรวจจับศีรษะจริง
                     int headX = (int)Math.round(centerX);
                     int headY = (int)Math.max(0, Math.round(centerY - boxHeight * 0.38));
-                    targetText = "จุดเล็งหัวโดยประมาณ: " + headX + ", " + headY;
+                    targetText = "จุดเล็งโดยประมาณ: " + headX + ", " + headY;
+                    confidenceText = " • มั่นใจ " + Math.round(bestConfidence * 100) + "%";
                 }
             }
             NotificationManager nm = getSystemService(NotificationManager.class);
-            Notification notification = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("พบ Enemy: " + count + " • " + targetText).setSmallIcon(android.R.drawable.ic_menu_view).build();
+            Notification notification = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("พบ Enemy: " + count + " • " + targetText + confidenceText).setSmallIcon(android.R.drawable.ic_menu_view).build();
             nm.notify(7, notification);
         } catch (Exception error) {
             String detail = error.getMessage();

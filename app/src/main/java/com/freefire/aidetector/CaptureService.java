@@ -1,0 +1,106 @@
+package com.freefire.aidetector;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.hardware.display.*;
+import android.media.*;
+import android.media.projection.*;
+import android.os.*;
+import android.util.Base64;
+import org.json.*;
+import java.io.*;
+import java.net.*;
+import java.nio.ByteBuffer;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class CaptureService extends Service {
+    private static final String CHANNEL = "ff_detector";
+    private MediaProjection projection;
+    private VirtualDisplay display;
+    private ImageReader reader;
+    private HandlerThread thread;
+    private Handler handler;
+    private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean busy = new AtomicBoolean(false);
+    private long lastFrame = 0;
+    private String apiKey = "";
+
+    @Override public void onCreate() {
+        super.onCreate();
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Enemy detection", NotificationManager.IMPORTANCE_LOW));
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        apiKey = intent.getStringExtra("apiKey");
+        Notification n = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("กำลังตรวจจับ Enemy").setSmallIcon(android.R.drawable.ic_menu_view).build();
+        startForeground(7, n);
+        int resultCode = intent.getIntExtra("resultCode", 0);
+        Intent data = intent.getParcelableExtra("data");
+        MediaProjectionManager m = (MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
+        projection = m.getMediaProjection(resultCode, data);
+        thread = new HandlerThread("screen-capture"); thread.start(); handler = new Handler(thread.getLooper());
+        reader = ImageReader.newInstance(640, 360, android.graphics.PixelFormat.RGBA_8888, 2);
+        reader.setOnImageAvailableListener(r -> {
+            Image image = r.acquireLatestImage();
+            if (image == null) return;
+            long now = System.currentTimeMillis();
+            if (now - lastFrame < 500 || !busy.compareAndSet(false, true)) { image.close(); return; }
+            lastFrame = now;
+            try {
+                Image.Plane plane = image.getPlanes()[0];
+                ByteBuffer buffer = plane.getBuffer();
+                int pixelStride = plane.getPixelStride(), rowStride = plane.getRowStride();
+                int rowPadding = rowStride - pixelStride * 640;
+                Bitmap padded = Bitmap.createBitmap(640 + rowPadding / pixelStride, 360, Bitmap.Config.ARGB_8888);
+                padded.copyPixelsFromBuffer(buffer);
+                Bitmap frame = Bitmap.createBitmap(padded, 0, 0, 640, 360);
+                padded.recycle(); image.close();
+                network.execute(() -> { try { sendFrame(frame); } finally { frame.recycle(); busy.set(false); } });
+            } catch (Exception e) { image.close(); busy.set(false); }
+        }, handler);
+        display = projection.createVirtualDisplay("FFDetector", 640, 360, getResources().getDisplayMetrics().densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
+        return START_NOT_STICKY;
+    }
+
+    private void sendFrame(Bitmap bitmap) {
+        HttpURLConnection conn = null;
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 75, out);
+            String encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+            JSONObject body = new JSONObject(); body.put("image", encoded);
+            URL url = new URL("https://serverless.roboflow.com/freefire-enemy-detection/1?api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
+            conn = (HttpURLConnection)url.openConnection();
+            conn.setRequestMethod("POST"); conn.setConnectTimeout(10000); conn.setReadTimeout(15000);
+            conn.setDoOutput(true); conn.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream os = conn.getOutputStream()) { os.write(body.toString().getBytes("UTF-8")); }
+            int code = conn.getResponseCode();
+            InputStream is = code < 400 ? conn.getInputStream() : conn.getErrorStream();
+            ByteArrayOutputStream response = new ByteArrayOutputStream();
+            byte[] b = new byte[4096]; int n; while ((n = is.read(b)) > 0) response.write(b, 0, n);
+            JSONObject json = new JSONObject(response.toString("UTF-8"));
+            int count = json.optJSONArray("predictions") == null ? 0 : json.getJSONArray("predictions").length();
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            Notification notification = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("พบ Enemy: " + count + " • HTTP " + code).setSmallIcon(android.R.drawable.ic_menu_view).build();
+            nm.notify(7, notification);
+        } catch (Exception ignored) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            nm.notify(7, new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("ส่งภาพไปตรวจจับไม่สำเร็จ").setSmallIcon(android.R.drawable.ic_menu_view).build());
+        } finally { if (conn != null) conn.disconnect(); }
+    }
+
+    @Override public void onDestroy() {
+        if (display != null) display.release();
+        if (reader != null) reader.close();
+        if (projection != null) projection.stop();
+        if (thread != null) thread.quitSafely();
+        network.shutdownNow();
+        stopForeground(true);
+        super.onDestroy();
+    }
+    @Override public android.os.IBinder onBind(Intent intent) { return null; }
+}

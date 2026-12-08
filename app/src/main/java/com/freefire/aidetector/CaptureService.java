@@ -75,12 +75,12 @@ public class CaptureService extends Service {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             bitmap.compress(Bitmap.CompressFormat.JPEG, 75, out);
             String encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
-            JSONObject body = new JSONObject(); body.put("image", encoded);
-            URL url = new URL("https://serverless.roboflow.com/freefire-enemy-detection/1?api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
+            URL url = new URL("https://serverless.roboflow.com/freefire-enemy-detection/1?api_key=" + URLEncoder.encode(apiKey, "UTF-8") + "&confidence=40&overlap=30");
             conn = (HttpURLConnection)url.openConnection();
             conn.setRequestMethod("POST"); conn.setConnectTimeout(10000); conn.setReadTimeout(15000);
-            conn.setDoOutput(true); conn.setRequestProperty("Content-Type", "application/json");
-            try (OutputStream os = conn.getOutputStream()) { os.write(body.toString().getBytes("UTF-8")); }
+            conn.setDoOutput(true); conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            // Roboflow Hosted API รับภาพแบบ Base64 เป็น raw request body ไม่ใช่ JSON object
+            try (OutputStream os = conn.getOutputStream()) { os.write(encoded.getBytes("UTF-8")); }
             int code = conn.getResponseCode();
             InputStream is = code < 400 ? conn.getInputStream() : conn.getErrorStream();
             ByteArrayOutputStream response = new ByteArrayOutputStream();

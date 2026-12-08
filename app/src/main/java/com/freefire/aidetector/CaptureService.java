@@ -42,6 +42,9 @@ public class CaptureService extends Service {
         Intent data = intent.getParcelableExtra("data");
         MediaProjectionManager m = (MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
         projection = m.getMediaProjection(resultCode, data);
+        projection.registerCallback(new MediaProjection.Callback() {
+            @Override public void onStop() { stopSelf(); }
+        }, new Handler(Looper.getMainLooper()));
         thread = new HandlerThread("screen-capture"); thread.start(); handler = new Handler(thread.getLooper());
         reader = ImageReader.newInstance(640, 360, android.graphics.PixelFormat.RGBA_8888, 2);
         reader.setOnImageAvailableListener(r -> {

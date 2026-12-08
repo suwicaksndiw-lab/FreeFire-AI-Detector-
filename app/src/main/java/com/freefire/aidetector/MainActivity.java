@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 public class MainActivity extends AppCompatActivity {
     private static final int REQ_CAPTURE = 41;
+    private static final int REQ_NOTIFICATIONS = 42;
     private EditText apiKey;
     private TextView status;
     private Button start;
@@ -55,8 +56,11 @@ public class MainActivity extends AppCompatActivity {
             String key = apiKey.getText().toString().trim();
             if (key.isEmpty()) { status.setText("ใส่ API Key ก่อนเริ่ม"); return; }
             getPreferences(0).edit().putString("api_key", key).apply();
-            MediaProjectionManager manager = (MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
-            startActivityForResult(manager.createScreenCaptureIntent(), REQ_CAPTURE);
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+                return;
+            }
+            requestCapturePermission();
         });
 
         status = new TextView(this);
@@ -66,6 +70,18 @@ public class MainActivity extends AppCompatActivity {
         TextView note = new TextView(this);
         note.setText("\nแอปจะไม่แสดงกรอบทับเกม และไม่บันทึกภาพลงเครื่อง\nรุ่นโมเดล: freefire-enemy-detection/1");
         note.setTextColor(0xFF90A4AE); root.addView(note);
+    }
+
+    private void requestCapturePermission() {
+        MediaProjectionManager manager = (MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(manager.createScreenCaptureIntent(), REQ_CAPTURE);
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIFICATIONS) {
+            requestCapturePermission();
+        }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {

@@ -83,9 +83,18 @@ public class CaptureService extends Service {
             try (OutputStream os = conn.getOutputStream()) { os.write(encoded.getBytes("UTF-8")); }
             int code = conn.getResponseCode();
             InputStream is = code < 400 ? conn.getInputStream() : conn.getErrorStream();
+            if (is == null) throw new IOException("HTTP " + code + " (empty response)");
             ByteArrayOutputStream response = new ByteArrayOutputStream();
-            byte[] b = new byte[4096]; int n; while ((n = is.read(b)) > 0) response.write(b, 0, n);
-            JSONObject json = new JSONObject(response.toString("UTF-8"));
+            try (InputStream input = is) {
+                byte[] b = new byte[4096]; int n;
+                while ((n = input.read(b)) > 0) response.write(b, 0, n);
+            }
+            String responseText = response.toString("UTF-8");
+            if (code < 200 || code >= 300) {
+                String detail = responseText.length() > 140 ? responseText.substring(0, 140) : responseText;
+                throw new IOException("HTTP " + code + ": " + detail);
+            }
+            JSONObject json = new JSONObject(responseText);
             JSONArray predictions = json.optJSONArray("predictions");
             int count = predictions == null ? 0 : predictions.length();
             String targetText = "ยังไม่พบศัตรู";
@@ -115,9 +124,12 @@ public class CaptureService extends Service {
             NotificationManager nm = getSystemService(NotificationManager.class);
             Notification notification = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("พบ Enemy: " + count + " • " + targetText).setSmallIcon(android.R.drawable.ic_menu_view).build();
             nm.notify(7, notification);
-        } catch (Exception ignored) {
+        } catch (Exception error) {
+            String detail = error.getMessage();
+            if (detail == null || detail.trim().isEmpty()) detail = error.getClass().getSimpleName();
+            if (detail.length() > 110) detail = detail.substring(0, 110);
             NotificationManager nm = getSystemService(NotificationManager.class);
-            nm.notify(7, new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("ส่งภาพไปตรวจจับไม่สำเร็จ").setSmallIcon(android.R.drawable.ic_menu_view).build());
+            nm.notify(7, new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector • API error").setContentText(detail).setSmallIcon(android.R.drawable.ic_menu_view).build());
         } finally { if (conn != null) conn.disconnect(); }
     }
 

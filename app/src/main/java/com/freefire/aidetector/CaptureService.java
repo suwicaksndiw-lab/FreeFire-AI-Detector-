@@ -86,9 +86,34 @@ public class CaptureService extends Service {
             ByteArrayOutputStream response = new ByteArrayOutputStream();
             byte[] b = new byte[4096]; int n; while ((n = is.read(b)) > 0) response.write(b, 0, n);
             JSONObject json = new JSONObject(response.toString("UTF-8"));
-            int count = json.optJSONArray("predictions") == null ? 0 : json.getJSONArray("predictions").length();
+            JSONArray predictions = json.optJSONArray("predictions");
+            int count = predictions == null ? 0 : predictions.length();
+            String targetText = "ยังไม่พบศัตรู";
+            if (predictions != null && count > 0) {
+                // เลือกกรอบศัตรูที่มี confidence สูงสุด แล้วประมาณจุดหัวจากขอบบนของกรอบ
+                JSONObject best = null;
+                double bestConfidence = -1;
+                for (int i = 0; i < count; i++) {
+                    JSONObject candidate = predictions.optJSONObject(i);
+                    if (candidate == null) continue;
+                    double confidence = candidate.optDouble("confidence", 0);
+                    if (confidence > bestConfidence) {
+                        bestConfidence = confidence;
+                        best = candidate;
+                    }
+                }
+                if (best != null) {
+                    double centerX = best.optDouble("x", 0);
+                    double centerY = best.optDouble("y", 0);
+                    double boxHeight = best.optDouble("height", 0);
+                    // Roboflow ส่งพิกัดเป็นจุดกึ่งกลางกรอบ; จุดนี้เป็นเพียงค่าประมาณ ไม่ใช่การตรวจจับศีรษะจริง
+                    int headX = (int)Math.round(centerX);
+                    int headY = (int)Math.max(0, Math.round(centerY - boxHeight * 0.38));
+                    targetText = "จุดเล็งหัวโดยประมาณ: " + headX + ", " + headY;
+                }
+            }
             NotificationManager nm = getSystemService(NotificationManager.class);
-            Notification notification = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("พบ Enemy: " + count + " • HTTP " + code).setSmallIcon(android.R.drawable.ic_menu_view).build();
+            Notification notification = new Notification.Builder(this, CHANNEL).setContentTitle("FreeFire AI Detector").setContentText("พบ Enemy: " + count + " • " + targetText).setSmallIcon(android.R.drawable.ic_menu_view).build();
             nm.notify(7, notification);
         } catch (Exception ignored) {
             NotificationManager nm = getSystemService(NotificationManager.class);
